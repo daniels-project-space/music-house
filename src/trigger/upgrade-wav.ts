@@ -7,9 +7,9 @@
  * export, and — once it readies — swaps the track's audioKey from .mp3 to .wav.
  *
  * Everything is best-effort and bounded: each track is tried inside its own
- * try/catch so one stuck export never blocks the others, only a handful are
- * processed per run, and bumpWavUpgradeAttempt gives up gracefully after a cap
- * (keeping the playable MP3).
+ * try/catch so one stuck export never blocks the others, one run processes at
+ * most a former day of the old hourly schedule, and bumpWavUpgradeAttempt
+ * gives up gracefully after a cap (keeping the playable MP3).
  */
 import { schedules, logger } from "@trigger.dev/sdk/v3";
 import { ConvexHttpClient } from "convex/browser";
@@ -18,7 +18,10 @@ import type { Id } from "../../convex/_generated/dataModel";
 import * as suno from "../lib/suno";
 import { downloadToR2 } from "../lib/transfer";
 
-const MAX_PER_RUN = 5;
+// One daily run replaces 24 hourly runs of 5. Least-attempted-first still
+// shares turns, but a slice of 5 would let any day with more than five new
+// pending WAVs grow the backlog forever.
+const MAX_PER_RUN = 24 * 5;
 
 type UpgradeTrack = {
   _id: Id<"tracks">;
@@ -30,11 +33,13 @@ type UpgradeTrack = {
 
 export const upgradeWav = schedules.task({
   id: "upgrade-wav",
-  // Hourly (off the :00 mark on purpose). Widened from every-20-min 2026-07-07:
-  // each patch re-triggers the reactive tracks.list on 5 pages, and pending WAVs
-  // are not time-critical. needingWavUpgrade is now index-backed (cheap).
-  cron: "7 * * * *",
-  maxDuration: 900,
+  // Daily 03:07 UTC. Widened from hourly (`7 * * * *`), and from every-20-min
+  // on 2026-07-07. Pending WAVs are not time-critical. needingWavUpgrade is
+  // index-backed. The batch matches the old hourly day's drain (see MAX_PER_RUN).
+  // A stuck export still polls up to ~9 min, so maxDuration — not the slice —
+  // caps how many slow tracks one run can finish (~6 at 3600s).
+  cron: "7 3 * * *",
+  maxDuration: 3600,
   // No internal retries. The project default is maxAttempts:3, which made
   // Trigger re-run this whole sweep up to 3x per cron tick on any throw — each
   // re-run re-looped the batch and bumped wavUpgradeAttempts again, accruing
