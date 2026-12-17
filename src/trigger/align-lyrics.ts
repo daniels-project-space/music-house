@@ -11,9 +11,10 @@
  * writes real per-line starts.
  *
  * Everything is best-effort and bounded: each track is tried inside its own
- * try/catch so one failure never blocks the others, only a handful are
- * processed per run, and bumpLyricAlignAttempt caps retries so we give up
- * gracefully when alignment is genuinely unavailable (lyrics stay readable).
+ * try/catch so one failure never blocks the others, one run processes at most
+ * a former day of the old hourly schedule, and bumpLyricAlignAttempt caps
+ * retries so we give up gracefully when alignment is genuinely unavailable
+ * (lyrics stay readable).
  */
 import { schedules, logger } from "@trigger.dev/sdk/v3";
 import { ConvexHttpClient } from "convex/browser";
@@ -22,7 +23,11 @@ import type { Id } from "../../convex/_generated/dataModel";
 import * as suno from "../lib/suno";
 import { buildAlignedLyrics, type LyricLine } from "./generate-suno-track";
 
-const MAX_PER_RUN = 5;
+// One daily run replaces 24 hourly runs of 5. A slice of 5 would drain only
+// five tracks a day; this query is stable index order, not round-robin, so
+// everything past the slice would wait behind the same head until those
+// tracks aligned or hit the attempt cap.
+const MAX_PER_RUN = 24 * 5;
 
 type AlignTrack = {
   _id: Id<"tracks">;
@@ -35,12 +40,14 @@ type AlignTrack = {
 
 export const alignLyrics = schedules.task({
   id: "align-lyrics",
-  // Hourly, off the :00 / WAV-sweep marks. Widened from every-20-min 2026-07-07:
-  // needingLyricAlignment full-scans the fat tracks table (no boolean field to
-  // index on — it inspects lyrics[] content), and each patch re-triggers the
-  // reactive tracks.list on 5 pages. Lyric alignment is not time-critical.
-  cron: "13 * * * *",
-  maxDuration: 900,
+  // Daily 03:13 UTC. Widened from hourly (`13 * * * *`), and from every-20-min
+  // on 2026-07-07. Lyric alignment is not time-critical. Each patch still
+  // re-triggers the reactive tracks.list, so the batch stays at one former
+  // day's hourly budget (see MAX_PER_RUN) rather than the whole pending set.
+  cron: "13 3 * * *",
+  // 120 timestamp fetches. 900s was enough for a handful; 30 min leaves room
+  // for a full day's batch without holding the worker for an hour.
+  maxDuration: 1800,
   run: async () => {
     const convexUrl = process.env.CONVEX_URL ?? process.env.NEXT_PUBLIC_CONVEX_URL;
     if (!convexUrl) {
