@@ -20,8 +20,8 @@ import { schedules, logger } from "@trigger.dev/sdk/v3";
 import { ConvexHttpClient } from "convex/browser";
 import { api } from "../../convex/_generated/api";
 import type { Id } from "../../convex/_generated/dataModel";
+import { buildAlignedLyrics, type LyricLine } from "../lib/build-aligned-lyrics";
 import * as suno from "../lib/suno";
-import { buildAlignedLyrics, type LyricLine } from "./generate-suno-track";
 
 // One daily run replaces 24 hourly runs of 5. A slice of 5 would drain only
 // five tracks a day; this query is stable index order, not round-robin, so
